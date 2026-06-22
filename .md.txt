@@ -1,0 +1,10 @@
+==MODELS==
+    - av_car
+    - obs1
+    - obs2
+==CAR_POSE==
+Requesting state for world [track]...
+Model: [728]
+  - Pose [ XYZ (m) ] [ RPY (rad) ]:
+    [5.259060 -1.926140 0.000000]
+    [0.000000 0.000000 -0.008398]

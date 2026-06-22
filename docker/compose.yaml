@@ -1,0 +1,32 @@
+# Dev container for the digital twin.
+#   Build:  docker compose -f docker/compose.yaml build
+#   Shell:  docker compose -f docker/compose.yaml run --rm sim
+# The repo is mounted at /workspace so edits on the host are live in the container.
+services:
+  sim:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: av-sim:jazzy-harmonic
+    container_name: av-sim
+    # host networking keeps ROS 2 (DDS) and the gz transport discovery simple.
+    network_mode: host
+    ipc: host
+    environment:
+      - ROS_DOMAIN_ID=0
+      # Hardware GL by default (Intel iGPU via /dev/dri); set SOFTWARE_GL=1 to
+      # force llvmpipe on a box with no usable GPU.
+      - LIBGL_ALWAYS_SOFTWARE=${SOFTWARE_GL:-0}
+      # X11 passthrough (XWayland) for the GUI; harmless when headless.
+      - DISPLAY=${DISPLAY:-:0}
+    # Intel GPU passthrough for hardware-accelerated GUI + sensor rendering.
+    # (root in the container can access these even without group mapping.)
+    devices:
+      - /dev/dri:/dev/dri
+    volumes:
+      - ..:/workspace
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+    stdin_open: true
+    tty: true
+    working_dir: /workspace
+    command: bash

@@ -1,0 +1,70 @@
+lane_detector:
+  ros__parameters:
+    # Road-edge baseline: leftmost/rightmost white columns in near/far ROI bands,
+    # normalized by a FIXED half-road width so one-sided curve views stay sane.
+    gray_thresh: 150
+    near_lo: 0.58
+    near_hi: 0.66
+    far_lo: 0.48
+    far_hi: 0.55
+    half_road_px: 150.0
+    edge_mode: false     # road_pos from the outer solid line (rightmost column)
+                         # -- PAUSED mid-debug (dives inward at curve entry when
+                         # driving; statics calibrate clean). midpoint mode + PI
+                         # completes laps, so it stays the default for now.
+    edge_ref_px: 137.0   # (R - cx) at corridor center, extrapolated to heading 0
+    edge_far_k: 0.72     # straight-road vanishing-point convergence ratio
+    edge_ref_per_heading: -326.0  # ref shift per corrected-heading unit
+    min_mass: 25
+    max_pos: 1.5
+    publish_debug: true
+
+lane_follow:
+  ros__parameters:
+    base_speed: 0.55
+    min_speed: 0.25
+    kp_pos: 1.3          # gain on /lane/road_pos error (normalized, ~3.2/m)
+    ki_pos: 0.25         # integral gain -- supplies the steady curve steering
+    i_max: 0.35          # clamp on the integral steering contribution (rad/s)
+    kp_head: 0.35
+    target_pos: 0.0      # 0 = hold outer/time-trial lane center
+    max_steer: 0.6
+    lost_stop_after: 1.0
+    lane_coast_window: 3.0
+    swerve_angle: 0.60      # rad heading offset while swerving to the inner lane
+    kp_yaw: 1.6             # steer gain on heading error during the maneuver
+    avoid_speed: 0.30
+    coast_window: 2.0       # s to hold the inner lane after the obstacle clears
+    out_timeout: 4.0        # s safety cap on the swerve-out phase
+
+path_tracker:
+  ros__parameters:
+    lane_offset: 0.245    # +outward from centreline; just past the 0.2125 lane
+                          # centre to absorb rear-axle off-tracking on curves.
+                          # Tuned offline (kinematic pure-pursuit vs the judge
+                          # bands) for a 0-penalty lap: d stays in [0.053,0.443],
+                          # clear of the dash (0.045) and outer edge (0.45).
+    v_max: 0.55           # straight-line speed (m/s). Low-and-clean beats fast:
+                          # a b3/b1 costs 10-15 s, far more than the few seconds
+                          # saved by speed (rules strategy 저속·무침범 우선). At
+                          # 0.55 m/s the dynamic wobble stays inside the lane band
+                          # (offline d=[0.071,0.424] vs band [0.045,0.45]) and 2
+                          # laps still finish in ~150 s (limit 240 s).
+    v_min: 0.35           # speed through the tightest curve (R~2.2 m)
+    a_lat: 1.8            # lateral-accel budget -> curve speed = sqrt(a_lat/kappa)
+    a_long: 1.0           # accel/brake ramp (m/s^2)
+    ld_gain: 1.1          # look-ahead = ld_gain*v; tuned for stable, tight tracking
+    ld_min: 0.65
+    ld_max: 1.4
+    cut_gain: 0.0         # curvature cut-compensation (off: hurt in testing)
+    wheel_base: 0.35      # matches av_car Ackermann plugin
+    max_steer: 0.5        # matches plugin steering_limit
+    speed_preview: 2.2    # m of path scanned ahead for the curve-speed limit
+    laps: 0               # 0 = drive until the judge stops the run
+
+obstacle_detector:
+  ros__parameters:
+    trigger_dist: 1.6
+    front_half_angle: 0.35
+    side_angle: 1.30
+    min_range: 0.12
