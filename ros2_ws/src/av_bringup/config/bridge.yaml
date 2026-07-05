@@ -62,6 +62,13 @@
   gz_type_name: "gz.msgs.Model"
   direction: GZ_TO_ROS
 
+# Portrait-mount comparison camera (see model.sdf front_camera_portrait)
+- ros_topic_name: "/camera/image_portrait"
+  gz_topic_name: "/camera/image_portrait"
+  ros_type_name: "sensor_msgs/msg/Image"
+  gz_type_name: "gz.msgs.Image"
+  direction: GZ_TO_ROS
+
 # Traffic-light camera (mast-mounted, level pitch)
 - ros_topic_name: "/camera/tl_image"
   gz_topic_name: "/camera/tl_image"

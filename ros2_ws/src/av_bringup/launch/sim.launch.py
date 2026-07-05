@@ -20,7 +20,14 @@ MODELS = os.path.join(REPO, "sim", "models")
 # Spawn pose: outer lane (lane 2) on the bottom straight, just behind the start
 # line (arc length s~8.0 on the reconstructed guitar centreline; start line at
 # s=8.93, travel +x so yaw 0). See sim/track/centerline.csv.
-SPAWN = ["-x", "-0.65", "-y", "-6.59", "-z", "0.05", "-Y", "0.0"]
+# 2026-07-05: recomputed after the ROAD_W fix (850mm was per-lane, not total --
+# LANE_W went 0.425->0.85). The old (-0.65,-6.59) was only d=0.205 from the
+# centreline (checked against judge.py's own "armed d=+0.205" log), i.e. still
+# the OLD lane's half-width, not this one's -- every camera-lane-keeping
+# calibration anchored on this pose was quietly targeting the wrong
+# equilibrium. New position = nearest centreline point to the old spawn,
+# offset outward by the real HALF_LANE=0.425.
+SPAWN = ["-x", "-0.6613", "-y", "-6.8096", "-z", "0.05", "-Y", "-0.0312"]
 
 
 def generate_launch_description():

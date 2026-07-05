@@ -33,7 +33,10 @@ car_xy() {
 for i in 1 2 3; do
   timeout 3 ros2 topic pub -r 20 /av/cmd_vel geometry_msgs/msg/Twist \
     "{linear: {x: 0.0}, angular: {z: 0.0}}" >/dev/null 2>&1
-  set_pose av_car -0.65 -6.59 0.06
+  set_pose av_car -0.6613 -6.8096 0.06  # 2026-07-05: matches av_bringup/sim.launch.py's
+                                        # corrected SPAWN (real outer-lane-center after
+                                        # the ROAD_W/LANE_W fix -- was still the old lane's
+                                        # half-width, d=0.205 instead of 0.425)
   sleep 1
   P1=$(car_xy); sleep 1; P2=$(car_xy)
   [ -n "$P1" ] && [ "$P1" = "$P2" ] && break

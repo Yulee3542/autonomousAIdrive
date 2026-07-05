@@ -2,21 +2,74 @@ lane_detector:
   ros__parameters:
     # Road-edge baseline: leftmost/rightmost white columns in near/far ROI bands,
     # normalized by a FIXED half-road width so one-sided curve views stay sane.
+    #
+    # 2026-07-05: re-derived near/far/solid bands from scratch after the
+    # av_car camera pose moved (height 0.02m -> 0.75m local, chassis redone as
+    # a "lid" -- see kinematic_single_track_parameters.md). The OLD bands
+    # (0.58-0.66 / 0.48-0.55) and edge_ref_px=137 were calibrated against the
+    # previous, much-lower camera and are meaningless now -- this was the
+    # actual cause of the runaway drift seen in the first camera-pipeline
+    # test (u climbed monotonically from -0.6 to +27 without ever correcting,
+    # judge_trace.csv). Row-by-row pixel analysis at the known start pose
+    # (-0.65,-6.59, outer lane, straight) found: sky ends ~frac 0.39, hood
+    # starts ~frac 0.75, and a clean single-solid-line view (no dashed-line
+    # overlap) sits around frac 0.63-0.73.
     gray_thresh: 150
-    near_lo: 0.58
-    near_hi: 0.66
-    far_lo: 0.48
-    far_hi: 0.55
+    near_lo: 0.66
+    near_hi: 0.72
+    far_lo: 0.53
+    far_hi: 0.58
     half_road_px: 150.0
-    edge_mode: false     # road_pos from the outer solid line (rightmost column)
-                         # -- PAUSED mid-debug (dives inward at curve entry when
-                         # driving; statics calibrate clean). midpoint mode + PI
-                         # completes laps, so it stays the default for now.
-    edge_ref_px: 137.0   # (R - cx) at corridor center, extrapolated to heading 0
-    edge_far_k: 0.72     # straight-road vanishing-point convergence ratio
-    edge_ref_per_heading: -326.0  # ref shift per corrected-heading unit
+    edge_mode: true      # road_pos from the outer solid line, now solid-vs-
+                         # dashed classified (see solid_* below) instead of
+                         # plain rightmost-white-column -- re-enabled because
+                         # that classification is what should fix the old
+                         # "dives inward at curve entry" failure (a dashed-
+                         # line column winning over the real solid line).
+    # 2026-07-05 two-point recalibration (final): first pass (edge_ref_px=84.17)
+    # was wrong -- it assumed heading=0 at the straight pose, but heading
+    # actually read +0.09 there, and edge_ref_per_heading's old (stale) value
+    # happened to cancel it out, so u looked calibrated (~0) while still
+    # injecting a real kp_head*heading steering bias every tick. That's what
+    # caused both the original catastrophic runaway AND the milder ~0.4m
+    # curve-only drift seen after the first fix.
+    #
+    # NOTE on `gz service set_pose`: earlier looked like it silently ignores
+    # orientation (position moved, yaw stayed ~0 per `gz model -m av_car`).
+    # That was `gz model`'s CLI display being stale/wrong -- the *actual*
+    # physics orientation is fine, confirmed via `gz topic -e -t
+    # /world/track/dynamic_pose/info` instead. Also: after killing a
+    # controller node, the Ackermann plugin keeps driving on its last cmd_vel
+    # forever (no watchdog) -- a `ros2 topic pub` zero-burst has to actually
+    # land (verify by re-reading dynamic_pose/info twice a couple seconds
+    # apart and confirming the pose is IDENTICAL) before trusting any pose as
+    # "stationary". Both of these cost a lot of confused back-and-forth this
+    # session -- use dynamic_pose/info + a verified double-read for any future
+    # calibration, not `gz model` or a single pose check.
+    #
+    # Two real calibration points, both placed at the true outer-lane-centre
+    # (nearest centreline point + HALF_LANE=0.425 outward), both SHOULD read
+    # u=0:
+    #   straight (-0.6613,-6.8096, yaw~0): nearR=214 farR=185 cx=160
+    #   curve    (-3.5299, 5.8530, yaw=-2.3314, kappa=0.464): nearR=154 farR=76
+    # Solved in order:
+    #   edge_far_k = (farR1-cx)/(nearR1-cx) = (185-160)/(214-160) = 0.463
+    #     (makes heading=0 at the straight)
+    #   edge_ref_px = nearR1-cx = 54.0
+    #   heading at the curve (with edge_far_k above) = 0.5415
+    #   ref needed at the curve for u=0 there = nearR2-cx = -6.0
+    #   edge_ref_per_heading = (ref_curve - edge_ref_px) / heading_curve
+    #                        = (-6.0 - 54.0) / 0.5415 = -110.8
+    edge_ref_px: 54.0
+    edge_far_k: 0.463
+    edge_ref_per_heading: -110.8
     min_mass: 25
     max_pos: 1.5
+    solid_lo: 0.50       # wide window for solid-vs-dashed blob classification
+    solid_hi: 0.73       # (taller than either band alone, so a dash-gap cycle
+                         # is likely to actually show a gap inside it)
+    solid_frac: 0.5      # min fraction of that window's height a blob must
+                         # span to count as a solid line, not a dash segment
     publish_debug: true
 
 lane_follow:
@@ -39,11 +92,14 @@ lane_follow:
 
 path_tracker:
   ros__parameters:
-    lane_offset: 0.245    # +outward from centreline; just past the 0.2125 lane
-                          # centre to absorb rear-axle off-tracking on curves.
-                          # Tuned offline (kinematic pure-pursuit vs the judge
-                          # bands) for a 0-penalty lap: d stays in [0.053,0.443],
-                          # clear of the dash (0.045) and outer edge (0.45).
+    # 2026-07-05: lane_offset was tuned around the OLD (wrong) LANE_W=0.425 lane
+    # centre (0.2125 + a 0.0325 curve-tracking margin = 0.245). Rules "850mm" turned
+    # out to be per-lane, so LANE_W is now 0.85 -- rescaled proportionally
+    # (0.425+0.0325 -> 0.85+0.0325) as a starting point; the offline d-band numbers
+    # in the old comment no longer apply and this needs re-validation against
+    # judge.py's (also just-fixed) violation bands.
+    lane_offset: 0.4825   # +outward from centreline
+
     v_max: 0.55           # straight-line speed (m/s). Low-and-clean beats fast:
                           # a b3/b1 costs 10-15 s, far more than the few seconds
                           # saved by speed (rules strategy 저속·무침범 우선). At
@@ -57,8 +113,9 @@ path_tracker:
     ld_min: 0.65
     ld_max: 1.4
     cut_gain: 0.0         # curvature cut-compensation (off: hurt in testing)
-    wheel_base: 0.35      # matches av_car Ackermann plugin
-    max_steer: 0.5        # matches plugin steering_limit
+    wheel_base: 0.545     # matches av_car Ackermann plugin (2026-07-05: real
+                          # measured value, was the pre-measurement 0.35 placeholder)
+    max_steer: 0.349      # matches plugin steering_limit (real ±20°, was 0.5 placeholder)
     speed_preview: 2.2    # m of path scanned ahead for the curve-speed limit
     laps: 0               # 0 = drive until the judge stops the run
 

@@ -1,0 +1,24 @@
+<?xml version="1.0" ?>
+<!-- Static "already parked" car flanking the vertical-parking target slot.
+     Sized to the real av_car envelope from kinematic_single_track_parameters.md
+     (2026-07-05): length 1.00 m, width 0.50 m (housing-inclusive), height
+     0.41 m (vehicle height spec) -- NOT the obstacle_car box (0.45x0.20x0.30),
+     which is deliberately undersized for the obstacle-avoidance mission's
+     0.425 m lane clearance and looks out of proportion in a 0.95x1.50 m slot.
+     Box spans z=0..0.41; spawn yawed +90deg so the length axis runs along the
+     slot depth, matching the parking-zone divider convention. -->
+<sdf version="1.10">
+  <model name="parked_car">
+    <static>true</static>
+    <link name="body">
+      <pose>0 0 0.205 0 0 0</pose>
+      <collision name="col">
+        <geometry><box><size>1.00 0.50 0.41</size></box></geometry>
+      </collision>
+      <visual name="vis">
+        <geometry><box><size>1.00 0.50 0.41</size></box></geometry>
+        <material><ambient>0.75 0.75 0.78 1</ambient><diffuse>0.8 0.8 0.82 1</diffuse></material>
+      </visual>
+    </link>
+  </model>
+</sdf>

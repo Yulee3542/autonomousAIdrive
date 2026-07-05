@@ -6,6 +6,17 @@ ROI band; road_pos is the band midpoint's offset from image center, normalized b
 a FIXED half-road width (so a one-sided view at a curve entry stays bounded and
 correctly signed instead of spiking).
 
+2026-07-05: added solid-vs-dashed line discrimination. The naive column search
+above (and the old edge_mode's "rightmost white column") cannot tell the
+dashed inner (IN) line apart from the solid outer (OUT) line -- whichever one
+happens to be rightmost in a given frame wins, which is exactly backwards at
+a curve entry (this is almost certainly why edge_mode was "paused mid-debug,
+dives inward at curve entry" per the old lane.yaml comment). _solid_right_col
+below classifies connected white blobs by how much of a WIDE vertical window
+they span: a real lane boundary is continuous top-to-bottom, a dash segment
+only covers part of it. Only a blob that clears the "solid" bar is used as
+the outer-line reference.
+
 Publishes:
   /lane/road_pos       std_msgs/Float32  lateral position signal, +ve = car toward
                                           the OUTER edge. NOTE: this is only a
@@ -67,6 +78,15 @@ class LaneDetector(Node):
         self.declare_parameter("edge_ref_per_heading", -326.0)
         self.declare_parameter("min_mass", 25)       # min white px in a band to trust it
         self.declare_parameter("max_pos", 1.5)       # clamp on road_pos / heading
+        # Solid-vs-dashed classification window: a taller span than either the
+        # near or far band alone, so a dash-and-gap cycle (0.3m/0.3m) is likely
+        # to actually show a gap somewhere inside it. A connected white blob
+        # that spans >= solid_frac of this window's rows is "solid" (a real
+        # lane boundary); shorter blobs are dash segments or clutter and are
+        # ignored when picking the outer-line reference column.
+        self.declare_parameter("solid_lo", 0.50)
+        self.declare_parameter("solid_hi", 0.73)
+        self.declare_parameter("solid_frac", 0.5)
         self.declare_parameter("publish_debug", True)
 
         self.thr = int(self.get_parameter("gray_thresh").value)
@@ -82,6 +102,9 @@ class LaneDetector(Node):
         self.last_heading = 0.0  # held when the far band is empty
         self.min_mass = int(self.get_parameter("min_mass").value)
         self.max_pos = float(self.get_parameter("max_pos").value)
+        self.solid = (float(self.get_parameter("solid_lo").value),
+                      float(self.get_parameter("solid_hi").value))
+        self.solid_frac = float(self.get_parameter("solid_frac").value)
         self.publish_debug = bool(self.get_parameter("publish_debug").value)
 
         self.br = CvBridge()
@@ -108,6 +131,35 @@ class LaneDetector(Node):
         L, R = int(cols[0]), int(cols[-1])
         return (L + R) / 2.0, L, R, mass
 
+    def _solid_right_col(self, binary, band_y0, band_y1):
+        """Rightmost column of a SOLID (continuous) white blob, restricted to
+        rows [band_y0,band_y1) -- or None if no solid blob has any pixels
+        there. Classification runs over the taller self.solid window so a
+        dash-and-gap cycle has room to show a gap; band_y0/y1 then just reads
+        off where that classified blob sits within the specific near/far
+        band, which is what the caller actually wants for u/heading.
+        """
+        wy0, wy1 = int(binary.shape[0] * self.solid[0]), int(binary.shape[0] * self.solid[1])
+        if band_y0 < wy0 or band_y1 > wy1:
+            wy0, wy1 = min(wy0, band_y0), max(wy1, band_y1)
+        sub = (binary[wy0:wy1, :] > 0).astype(np.uint8)
+        win_h = wy1 - wy0
+        num, labels = cv2.connectedComponents(sub, connectivity=8)[:2]
+        best_col, best_x = None, -1
+        for i in range(1, num):
+            mask = labels == i
+            rows = np.where(mask.any(axis=1))[0]
+            if len(rows) == 0 or (rows[-1] - rows[0] + 1) < self.solid_frac * win_h:
+                continue  # too short vertically -> a dash segment, not solid
+            band_rows = mask[band_y0 - wy0:band_y1 - wy0, :]
+            if not band_rows.any():
+                continue  # this solid blob doesn't reach the requested band
+            col = int(np.where(band_rows.any(axis=0))[0].max())
+            blob_right = int(np.where(mask.any(axis=0))[0].max())
+            if blob_right > best_x:
+                best_x, best_col = blob_right, col
+        return best_col
+
     def on_image(self, msg):
         img = self.br.imgmsg_to_cv2(msg, "bgr8")
         h, w = img.shape[:2]
@@ -115,20 +167,32 @@ class LaneDetector(Node):
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         _, binary = cv2.threshold(gray, self.thr, 255, cv2.THRESH_BINARY)
 
-        n = self._band(binary, int(h * self.near[0]), int(h * self.near[1]))
-        f = self._band(binary, int(h * self.far[0]), int(h * self.far[1]))
+        near_y0, near_y1 = int(h * self.near[0]), int(h * self.near[1])
+        far_y0, far_y1 = int(h * self.far[0]), int(h * self.far[1])
+        n = self._band(binary, near_y0, near_y1)
+        f = self._band(binary, far_y0, far_y1)
 
         u = 0.0
         heading = 0.0
         detected = n is not None
         if detected:
             if self.edge_mode:
-                if f is not None:
+                # solid-classified outer-line column, falling back to the
+                # naive rightmost-white-column if no solid blob reaches that
+                # band (e.g. a bend swings the outer line fully out of the
+                # near band's row range for a frame or two)
+                near_R = self._solid_right_col(binary, near_y0, near_y1)
+                if near_R is None:
+                    near_R = n[2]
+                far_R = self._solid_right_col(binary, far_y0, far_y1) if f is not None else None
+                if far_R is None and f is not None:
+                    far_R = f[2]
+                if far_R is not None:
                     # outer line bending left ahead (CCW curve) -> +, matching
                     # the controller's "+ = steer left" convention; subtract the
                     # straight-road vanishing-point convergence first
-                    f_straight = cxpx + self.edge_far_k * (n[2] - cxpx)
-                    heading = float((f_straight - f[2]) / self.half_road)
+                    f_straight = cxpx + self.edge_far_k * (near_R - cxpx)
+                    heading = float((f_straight - far_R) / self.half_road)
                     heading = max(-self.max_pos, min(self.max_pos, heading))
                     self.last_heading = heading
                 else:
@@ -136,7 +200,7 @@ class LaneDetector(Node):
                 # distance to the outer solid line; car drifting outer (right)
                 # brings R toward image center -> u goes positive
                 ref = self.edge_ref + self.edge_ref_h * heading
-                u = float((ref - (n[2] - cxpx)) / self.half_road)
+                u = float((ref - (near_R - cxpx)) / self.half_road)
                 u = max(-self.max_pos, min(self.max_pos, u))
             else:
                 rc = n[0]
@@ -155,14 +219,29 @@ class LaneDetector(Node):
             for (band, col) in ((self.near, (0, 255, 0)), (self.far, (255, 0, 0))):
                 y0, y1 = int(h * band[0]), int(h * band[1])
                 cv2.rectangle(dbg, (0, y0), (w - 1, y1), col, 1)
+            near_sr = far_sr = None
             if n is not None:
                 y0 = int(h * self.near[0])
                 cv2.line(dbg, (n[1], y0), (n[1], h), (0, 255, 0), 2)
                 cv2.line(dbg, (n[2], y0), (n[2], h), (0, 255, 0), 2)
                 cv2.line(dbg, (int(n[0]), y0), (int(n[0]), h), (0, 0, 255), 1)
+                if self.edge_mode:
+                    # yellow = the solid-classified column actually driving u/heading,
+                    # may differ from the plain green rightmost-white-column above
+                    near_sr = self._solid_right_col(binary, near_y0, near_y1)
+                    if near_sr is not None:
+                        cv2.line(dbg, (near_sr, near_y0), (near_sr, h), (0, 255, 255), 2)
+            if f is not None and self.edge_mode:
+                # orange = far band's solid-classified column (heading reference)
+                far_sr = self._solid_right_col(binary, far_y0, far_y1)
+                if far_sr is not None:
+                    y0f = int(h * self.far[0])
+                    cv2.line(dbg, (far_sr, y0f), (far_sr, int(h * self.far[1])), (0, 140, 255), 2)
             cv2.line(dbg, (int(cxpx), 0), (int(cxpx), h), (200, 200, 200), 1)
             cv2.putText(dbg, f"u={u:+.2f} hd={heading:+.2f} det={int(detected)}",
                         (5, 15), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 255), 1)
+            cv2.putText(dbg, f"nearR={near_sr} farR={far_sr} cx={cxpx:.0f}",
+                        (5, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 255, 255), 1)
             self.pub_dbg.publish(self.br.cv2_to_imgmsg(dbg, "bgr8"))
 
 

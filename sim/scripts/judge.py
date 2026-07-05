@@ -32,7 +32,13 @@ MODEL = "av_car"
 
 # ---- track geometry: loaded from the same centreline gen_track.py emits, so
 # the world, the judge and the controller can never drift apart ----
-LANE_W = 0.425
+# NOTE (2026-07-05): LANE_W below is NOT actually auto-synced with
+# gen_track.py's own LANE_W constant despite the comment above -- it's a
+# separate hardcoded copy in this file. Caught stale after the ROAD_W fix
+# (rules "850mm" is per-lane, not total -- LANE_W is now 0.85, not 0.425).
+# Keep these two files' geometry constants in sync by hand until someone
+# factors them into a shared module.
+LANE_W = 0.85
 MARK_W = 0.05
 DASH_LEN = 0.30
 GAP_LEN = 0.30
@@ -60,9 +66,13 @@ def track_frame(x, y):
     return _S[i], d
 
 # ---- car geometry: must match sim/models/av_car/model.sdf ----
-WHEELS = {"FL": (0.175, 0.13), "FR": (0.175, -0.13),
-          "RL": (-0.175, 0.13), "RR": (-0.175, -0.13)}
-WHEEL_HALF_W = 0.02  # half of the 0.04 m wheel (contact patch lateral extent)
+# 2026-07-05: was still the pre-measurement placeholder (wheelbase 0.35m,
+# track 0.26m) -- updated to the real measured geometry from
+# kinematic_single_track_parameters.md (wheelbase 0.545m, track 0.43m,
+# tire width 50mm) that model.sdf has used since earlier today.
+WHEELS = {"FL": (0.2725, 0.215), "FR": (0.2725, -0.215),
+          "RL": (-0.2725, 0.215), "RR": (-0.2725, -0.215)}
+WHEEL_HALF_W = 0.025  # half of the 0.05 m tire width (contact patch lateral extent)
 
 # violation bands in d (signed offset from road centerline, outward +)
 DASH_TOUCH = MARK_W / 2 + WHEEL_HALF_W          # |d| <= 0.045 -> on dashed band

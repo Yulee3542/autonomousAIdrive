@@ -32,8 +32,13 @@ import numpy as np
 from scipy.interpolate import splprep, splev
 
 # ---- track geometry (metres) ----
-ROAD_W = 0.85           # total road width
-LANE_W = ROAD_W / 2     # one lane (0.425)
+# 2026-07-05: rules p.7 "도로 폭: 850mm" turned out to mean per-LANE width, not
+# total road width -- confirmed by measuring the CAD drawing directly (road
+# width came out ~1.8m at multiple straight cross-sections, using a scale
+# verified against the drawing's own labeled 11118.84x14500mm envelope, not
+# ~0.85m). Total road width is therefore 2x850mm.
+ROAD_W = 1.70           # total road width (2 lanes @ 850mm each)
+LANE_W = ROAD_W / 2     # one lane (0.85)
 HALF_LANE = LANE_W / 2  # offset of a lane centre from the road centreline
 MARK_W = 0.05           # lane marking width
 START_W = 0.10          # start line width
@@ -178,8 +183,37 @@ def build_lines(cl, t):
 # world anchors lifted from the CAD (metres, track-centred)
 A_START = (0.0, -6.38)     # start/finish + lap timer, bottom straight
 A_CROSS = (-0.85, 6.55)    # crosswalk centre, top straight
-A_TLIGHT = (0.6, 6.6)      # traffic light, just before the crosswalk in -x travel
-A_END = (-1.9, 6.5)        # mission end line, just past the crosswalk
+# 2026-07-05: A_TLIGHT/A_END were only ~1.46m / ~1.02m of arc length from
+# A_CROSS -- too tight for a ~1.0m-long car to stop, wait, and pull away
+# again (flagged as looking wrong in the running sim). No exact rulebook
+# distance is given for this, so these are widened to a reasoned ~2.5m stop
+# clearance and ~2.0m runout past the crosswalk (picked by walking that far
+# along centerline.csv's arc length from A_CROSS) rather than a precise CAD
+# trace -- refine at the 8/3 practice like the rest of the anchors.
+# TODO (2026-07-05, unresolved): the ~2.5m gap above from A_TLIGHT to the
+# crosswalk (A_CROSS) is a reasoned guess, NOT read off the CAD -- no rule
+# text gives an exact distance here, and no CAD witness line for it was found
+# (the "IN"/measurements near the traffic light turned out to be the parking
+# mission's 3cm start-position marker, not this gap). Flagged as looking too
+# close in the running sim; needs a real reference (rulebook diagram detail,
+# team member who's seen the real track, or the 8/3 practice) to correct.
+A_TLIGHT = (1.6333, 6.4757)   # traffic light + stop line, ~2.5m before the crosswalk
+A_END = (-2.7392, 5.9453)     # mission end line, ~2.0m past the crosswalk
+
+# TODO (2026-07-05, unresolved): PARK_ZONES below sits ~2.7m from the nearest
+# actual road edge at this y-range (checked against centerline.csv -- the
+# island here is a surprisingly wide ~6.7m, and (-0.6, y) is stranded in the
+# middle of it, not adjacent to either road strip). The CAD's real parking
+# slots ("1500"/"950" labels) are inside the LEFT tail-loop, not this central
+# waist area -- these coordinates look like an early approximation that was
+# never corrected against the CAD. Not fixing now: each mission (time-trial,
+# obstacle, traffic-light, parking) gets its own independent start/reset (see
+# lap_watch.sh's set_pose calls), so the parking zone doesn't need to be
+# drivable-to from the main lap for dev/testing purposes -- but its position
+# should still eventually be re-traced from the CAD for visual/physical
+# accuracy. Re-trace properly (see sim/track/extract_centerline.py's method)
+# or confirm against the real track at the 8/3 practice before trusting this
+# for anything beyond rough dev testing.
 PARK_ZONES = [(-0.6, 2.8), (-0.6, 0.6)]  # central-island zone centres (world m)
 
 
@@ -189,12 +223,14 @@ def build_start_line(cl, t):
 
 
 def build_crosswalk(cl, t):
-    """Zebra crosswalk on the top straight: stripes run ALONG travel (0.5 m
-    deep) and are spread ACROSS the road (§4.1: 1000x100 mm zone)."""
+    """Zebra crosswalk on the top straight: stripes run ALONG travel and are
+    spread ACROSS the road (§4.1: 1000x100 mm zone -- depth=1.0m along travel,
+    each stripe 100mm wide; previously 0.50/0.08 didn't match the rule text,
+    fixed 2026-07-05 alongside the ROAD_W per-lane-width correction)."""
     p, yaw, nrm, _ = frame_at(cl, t, A_CROSS)
     vis = []
     n_stripes = 5
-    depth, stripe_w = 0.50, 0.08
+    depth, stripe_w = 1.00, 0.10
     for k in range(n_stripes):
         off = (k - (n_stripes - 1) / 2) * (ROAD_W / n_stripes)
         c = p + nrm * off
