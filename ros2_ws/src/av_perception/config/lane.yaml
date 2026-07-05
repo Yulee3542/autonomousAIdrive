@@ -60,9 +60,25 @@ lane_detector:
     #   ref needed at the curve for u=0 there = nearR2-cx = -6.0
     #   edge_ref_per_heading = (ref_curve - edge_ref_px) / heading_curve
     #                        = (-6.0 - 54.0) / 0.5415 = -110.8
-    edge_ref_px: 54.0
-    edge_far_k: 0.463
-    edge_ref_per_heading: -110.8
+    #
+    # 2026-07-06 (this machine): the above pixel readings do NOT reproduce
+    # here -- same poses, same committed track.sdf (confirmed byte-identical
+    # after re-running gen_track.py), but this box's render (Intel iGPU)
+    # measures nearR=194/farR=173 at the straight point and nearR=168/farR=101
+    # at the curve point, both systematically ~15-25px off from the values
+    # above. That's a per-machine rendering difference (GPU/rasterization),
+    # not a calibration error -- edge_ref_px etc. are pixel-space constants
+    # tied to a specific renderer, so they don't transfer across machines.
+    # Re-solved the same two-point method against THIS machine's own
+    # readings (see sim/scripts/edge_calib.sh for the probe poses):
+    #   edge_far_k = (173-160)/(194-160) = 0.3824
+    #   edge_ref_px = 194-160 = 34.0
+    #   heading at the curve = (34.0 + 0.3824*(168-160) ... ) = 0.4137
+    #   ref needed at curve = 168-160 = 8.0
+    #   edge_ref_per_heading = (8.0 - 34.0) / 0.4137 = -62.85
+    edge_ref_px: 34.0
+    edge_far_k: 0.3824
+    edge_ref_per_heading: -62.85
     min_mass: 25
     max_pos: 1.5
     solid_lo: 0.50       # wide window for solid-vs-dashed blob classification
@@ -74,6 +90,15 @@ lane_detector:
 
 lane_follow:
   ros__parameters:
+    # 2026-07-06: after the render-recalibration above, the judged run
+    # completes laps (vs. getting stuck) but still racks up many small b3
+    # dash-touches, consistently at wheel d=~-0.05 -- static probes at
+    # several curvatures show road_pos itself sits near 0 even sitting
+    # still, so this isn't a bad lateral setpoint. Tried halving kp_pos and
+    # dropping base_speed 0.55->0.40 to damp a suspected yaw oscillation;
+    # the exact same d=~-0.05 signature recurred (just slower), so this is
+    # NOT primarily a damping/gain issue -- reverted, needs a real dynamic
+    # (moving-car) root-cause investigation, not more blind gain search.
     base_speed: 0.55
     min_speed: 0.25
     kp_pos: 1.3          # gain on /lane/road_pos error (normalized, ~3.2/m)
